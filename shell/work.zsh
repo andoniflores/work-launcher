@@ -1,7 +1,7 @@
 # Project launcher (`work <name>` cds into the project and opens VS Code with the configured harness)
 work() {
   case "${1:-}" in
-    ""|add|rm|remove|del|ls|list|path|harness|config|help|-h|--help)
+    ""|add|mv|rename|rm|remove|del|ls|list|path|harness|config|help|-h|--help)
       bash "$HOME/.local/bin/work" "$@"
       ;;
     *)
@@ -17,6 +17,8 @@ _work() {
   local -a subcmds projects harness_subcmds harness_presets open_opts
   subcmds=(
     'add:Save a project mapping'
+    'mv:Rename a project mapping'
+    'rename:Rename a project mapping'
     'rm:Remove a project mapping'
     'ls:List saved projects'
     'list:List saved projects'
@@ -64,6 +66,13 @@ _work() {
   fi
 
   case "${words[2]}" in
+    mv|rename)
+      if (( CURRENT == 3 )); then
+        _describe 'project' projects
+      elif (( CURRENT == 4 )) && [[ "${words[3]}" == "-f" || "${words[3]}" == "--force" ]]; then
+        _describe 'project' projects
+      fi
+      ;;
     rm|remove|del|path)
       if (( CURRENT == 3 )); then
         _describe 'project' projects

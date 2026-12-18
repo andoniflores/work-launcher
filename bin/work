@@ -18,6 +18,7 @@ Usage:
     --harness <cmd>, -H <cmd>               override harness for this launch (or 'none')
     --no-harness, --no-agy                  skip modifying .vscode/tasks.json for this launch
   work add <name> [path] [--harness <cmd>]  save project mapping (defaults to current directory)
+  work mv <old> <new> [-f]                  rename a saved project keyword (alias: rename)
   work rm <name>                            remove a saved project mapping
   work ls                                   list saved projects and harnesses
   work path <name>                          print the saved path for a project
@@ -50,13 +51,18 @@ ensure_store() {
 
 is_reserved_name() {
   case "$1" in
-    add|rm|remove|del|ls|list|path|harness|config|help|-h|--help|--resolve|--no-agy|--no-harness|--harness|-H)
+    add|mv|rename|rm|remove|del|ls|list|path|harness|config|help|-h|--help|--resolve|--no-agy|--no-harness|--harness|-H)
       return 0
       ;;
     *)
       return 1
       ;;
   esac
+}
+
+is_valid_name() {
+  local name="$1"
+  ! is_reserved_name "$name" && [[ "$name" =~ ^[a-zA-Z0-9._-]+$ ]] && [[ "$name" != -* ]]
 }
 
 kv_get() {
@@ -126,6 +132,38 @@ kv_delete() {
     key="${line%%=*}"
     [[ "$key" == "$target" ]] && continue
     printf '%s\n' "$line" >> "$tmp"
+  done < "$file"
+  mv "$tmp" "$file"
+}
+
+kv_rename() {
+  local file="$1"
+  local old_key="$2"
+  local new_key="$3"
+  [[ -f "$file" ]] || return 0
+
+  local tmp
+  tmp="$(mktemp)"
+  local line key val renamed=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -z "$line" ]] && continue
+    if [[ "$line" == \#* || "$line" != *=* ]]; then
+      printf '%s\n' "$line" >> "$tmp"
+      continue
+    fi
+    key="${line%%=*}"
+    val="${line#*=}"
+    if [[ "$key" == "$new_key" ]]; then
+      continue
+    fi
+    if [[ "$key" == "$old_key" ]]; then
+      if [[ "$renamed" -eq 0 ]]; then
+        printf '%s=%s\n' "$new_key" "$val" >> "$tmp"
+        renamed=1
+      fi
+    else
+      printf '%s\n' "$line" >> "$tmp"
+    fi
   done < "$file"
   mv "$tmp" "$file"
 }
@@ -477,7 +515,7 @@ cmd_add() {
     echo "work add: missing project name" >&2
     return 1
   fi
-  if is_reserved_name "$name" || [[ ! "$name" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+  if ! is_valid_name "$name"; then
     echo "work add: invalid or reserved project name '$name' (use letters, numbers, ., _, -)" >&2
     return 1
   fi
@@ -512,6 +550,65 @@ cmd_add() {
   if [[ "$has_harness_opt" -eq 1 ]]; then
     set_project_harness "$name" "$harness_opt"
   fi
+}
+
+cmd_mv() {
+  local force=0
+  local old_name=""
+  local new_name=""
+  local arg
+
+  for arg in "$@"; do
+    case "$arg" in
+      -f|--force)
+        force=1
+        ;;
+      -*)
+        echo "work mv: unknown option '$arg'" >&2
+        return 1
+        ;;
+      *)
+        if [[ -z "$old_name" ]]; then
+          old_name="$arg"
+        elif [[ -z "$new_name" ]]; then
+          new_name="$arg"
+        else
+          echo "work mv: unexpected argument '$arg'" >&2
+          return 1
+        fi
+        ;;
+    esac
+  done
+
+  if [[ -z "$old_name" || -z "$new_name" ]]; then
+    echo "work mv: usage: work mv [-f|--force] <old-name> <new-name>" >&2
+    return 1
+  fi
+
+  local project_dir
+  if [[ ! -f "$PROJECTS_FILE" ]] || ! project_dir="$(lookup_project "$old_name")"; then
+    echo "work mv: project '$old_name' not found" >&2
+    return 1
+  fi
+
+  if [[ "$old_name" == "$new_name" ]]; then
+    echo "Project '$old_name' is already named '$new_name'"
+    return 0
+  fi
+
+  if ! is_valid_name "$new_name"; then
+    echo "work mv: invalid or reserved project name '$new_name' (use letters, numbers, ., _, -)" >&2
+    return 1
+  fi
+
+  if [[ "$force" -eq 0 ]] && lookup_project "$new_name" >/dev/null; then
+    echo "work mv: project '$new_name' already exists (use -f/--force to overwrite)" >&2
+    return 1
+  fi
+
+  kv_rename "$PROJECTS_FILE" "$old_name" "$new_name"
+  kv_rename "$HARNESSES_FILE" "$old_name" "$new_name"
+  echo "Renamed '$old_name' -> '$new_name' ($project_dir)"
 }
 
 cmd_rm() {
@@ -821,6 +918,10 @@ main() {
     add)
       shift
       cmd_add "$@"
+      ;;
+    mv|rename)
+      shift
+      cmd_mv "$@"
       ;;
     rm|remove|del)
       shift
